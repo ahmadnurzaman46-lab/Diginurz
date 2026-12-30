@@ -1,0 +1,334 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUrl(val) {
+      return val is string && val.size() <= 1000 && (val == '' || val.matches('^https://.*') || val.matches('^http://.*'));
+    }
+
+    function isValidBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'game',
+        'aplikasi',
+        'canva',
+        'vector',
+        'excel',
+        'prompt_ai',
+        'animasi_icon',
+        'sfx_musik',
+        'template_web',
+        'zip_github'
+      ];
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'displayName', 'roleMode', 'preferredTheme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'email', 'displayName', 'photoURL', 'roleMode', 'preferredTheme', 'createdAt', 'updatedAt'])
+        && data.userId == userId
+        && isValidId(data.userId)
+        && isBoundedString(data.email, 3, 180)
+        && isBoundedString(data.displayName, 1, 80)
+        && (!('photoURL' in data) || isValidUrl(data.photoURL))
+        && data.roleMode in ['buyer', 'contributor']
+        && data.preferredTheme in ['dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContributor(data, contributorId) {
+      return data.keys().hasAll(['ownerId', 'studioName', 'specialty', 'bio', 'skills', 'verified', 'totalSales', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'studioName', 'specialty', 'bio', 'skills', 'verified', 'totalSales', 'createdAt', 'updatedAt'])
+        && data.ownerId == contributorId
+        && isValidId(data.ownerId)
+        && isBoundedString(data.studioName, 2, 80)
+        && isBoundedString(data.specialty, 2, 60)
+        && isBoundedString(data.bio, 0, 400)
+        && isValidBoundedStringList(data.skills, 8)
+        && data.verified is bool
+        && data.totalSales is number && data.totalSales >= 0 && data.totalSales <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'formatLabel', 'description', 'price', 'isFree',
+          'creatorId', 'creatorName', 'fileUrl', 'fileSizeLabel', 'version',
+          'skillTags', 'downloads', 'featured', 'status', 'licenseType',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'formatLabel', 'description', 'price', 'isFree',
+          'creatorId', 'creatorName', 'fileUrl', 'storagePath', 'fileSizeLabel', 'version',
+          'skillTags', 'downloads', 'featured', 'status', 'licenseType', 'previewNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.title, 3, 120)
+        && isValidCategory(data.category)
+        && isBoundedString(data.formatLabel, 2, 40)
+        && isBoundedString(data.description, 10, 2000)
+        && data.price is number && data.price >= 0 && data.price <= 100000000
+        && data.isFree is bool
+        && (data.isFree == false || data.price == 0)
+        && isValidId(data.creatorId)
+        && isBoundedString(data.creatorName, 2, 80)
+        && isValidUrl(data.fileUrl)
+        && (!('storagePath' in data) || isBoundedString(data.storagePath, 0, 300))
+        && isBoundedString(data.fileSizeLabel, 0, 30)
+        && isBoundedString(data.version, 0, 24)
+        && isValidBoundedStringList(data.skillTags, 6)
+        && data.downloads is number && data.downloads >= 0 && data.downloads <= 100000000
+        && data.featured is bool
+        && data.status in ['published', 'draft']
+        && data.licenseType in ['Personal & Commercial', 'Personal Only', 'Open Source MIT']
+        && (!('previewNote' in data) || isBoundedString(data.previewNote, 0, 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderCode', 'buyerId', 'paymentMethod', 'paymentStatus',
+          'totalAmount', 'currency', 'itemCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'buyerId', 'paymentMethod', 'paymentStatus',
+          'totalAmount', 'currency', 'itemCount', 'paymentReference',
+          'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.orderCode, 4, 40)
+        && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.buyerId)
+        && data.paymentMethod in ['DANA', 'GoPay', 'QRIS', 'PayPal', 'SeaBank', 'GRATIS']
+        && data.paymentStatus in ['pending', 'paid', 'cancelled']
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000
+        && data.currency in ['IDR', 'USD']
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 50
+        && (!('paymentReference' in data) || isBoundedString(data.paymentReference, 0, 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(data) {
+      return data.keys().hasAll([
+          'assetId', 'title', 'category', 'formatLabel', 'price',
+          'isFree', 'creatorName', 'fileUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'assetId', 'title', 'category', 'formatLabel', 'price',
+          'isFree', 'creatorName', 'fileUrl', 'createdAt'
+        ])
+        && isValidId(data.assetId)
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.category, 1, 40)
+        && isBoundedString(data.formatLabel, 1, 40)
+        && data.price is number && data.price >= 0 && data.price <= 100000000
+        && data.isFree is bool
+        && isBoundedString(data.creatorName, 1, 80)
+        && isValidUrl(data.fileUrl)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFavorite(data) {
+      return data.keys().hasAll(['userId', 'assetId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'assetId', 'createdAt'])
+        && isValidId(data.userId)
+        && isValidId(data.assetId)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private user profiles (PII strictly owner-only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'roleMode', 'preferredTheme', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 2. Public contributor profiles (no PII stored)
+    match /contributors/{contributorId} {
+      allow get: if isValidId(contributorId);
+      allow list: if true;
+      allow create: if isVerified()
+        && isOwner(contributorId)
+        && isValidId(contributorId)
+        && isValidContributor(incoming(), contributorId)
+        && incoming().verified == false
+        && incoming().totalSales == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isOwner(contributorId)
+        && isValidId(contributorId)
+        && isValidContributor(incoming(), contributorId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().verified == existing().verified
+        && incoming().totalSales == existing().totalSales
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['studioName', 'specialty', 'bio', 'skills', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 3. Digital assets marketplace catalog
+    match /assets/{assetId} {
+      allow get: if isValidId(assetId)
+        && (existing().status == 'published' || (isSignedIn() && existing().creatorId == request.auth.uid));
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && resource.data.creatorId == request.auth.uid);
+      allow create: if isVerified()
+        && isValidId(assetId)
+        && isValidAsset(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().downloads == 0
+        && incoming().featured == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/contributors/$(request.auth.uid));
+      allow update: if isVerified()
+        && isValidId(assetId)
+        && isValidAsset(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Creator updates own asset listing
+          (
+            existing().creatorId == request.auth.uid
+            && incoming().downloads == existing().downloads
+            && incoming().featured == existing().featured
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'formatLabel', 'description', 'price', 'isFree',
+              'creatorName', 'fileUrl', 'storagePath', 'fileSizeLabel', 'version',
+              'skillTags', 'status', 'licenseType', 'previewNote', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Authenticated user increments downloads by +1 on published asset
+          (
+            existing().status == 'published'
+            && incoming().downloads == existing().downloads + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloads', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(assetId)
+        && existing().creatorId == request.auth.uid;
+    }
+
+    // 4. Orders (strictly buyer-scoped with terminal state lock)
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && existing().buyerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.buyerId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().paymentStatus in ['pending', 'paid']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && existing().buyerId == request.auth.uid
+        && existing().paymentStatus == 'pending'
+        && incoming().buyerId == existing().buyerId
+        && incoming().orderCode == existing().orderCode
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().currency == existing().currency
+        && incoming().itemCount == existing().itemCount
+        && incoming().paymentMethod == existing().paymentMethod
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().paymentStatus in ['paid', 'cancelled']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentReference', 'updatedAt']);
+      allow delete: if false;
+
+      // 4a. Order line items subcollection (Master Gate synced to parent order)
+      match /items/{itemId} {
+        allow get: if isSignedIn()
+          && isValidId(orderId)
+          && isValidId(itemId)
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(orderId)
+          && get(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == request.auth.uid;
+        allow create: if isVerified()
+          && isValidId(orderId)
+          && isValidId(itemId)
+          && isValidOrderItem(incoming())
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // 5. Collector favorites (strictly owner-scoped)
+    match /favorites/{favoriteId} {
+      allow get: if isSignedIn() && isValidId(favoriteId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(favoriteId)
+        && isValidFavorite(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(favoriteId) && existing().userId == request.auth.uid;
+    }
+  }
+}

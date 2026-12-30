@@ -1,0 +1,6 @@
+{
+  "name": "Diginurz",
+  "description": "Marketplace aset digital Indonesia untuk menghubungkan kreator dan kolektor: Game PC & Android, Aplikasi, Template Canva, Vector SVG/AI/PDF, Sheet & Excel, Prompt AI, Animasi & Icon, SFX & Musik, Template Web, serta File Zip & GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
